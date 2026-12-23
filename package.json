@@ -1,0 +1,29 @@
+{
+  "name": "twilio-deepgram-transcription",
+  "version": "1.0.0",
+  "description": "Real-time phone call speech-to-text backend using Twilio Media Streams and Deepgram Nova-3",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js"
+  },
+  "keywords": [
+    "twilio",
+    "media-streams",
+    "deepgram",
+    "nova-3",
+    "websocket",
+    "speech-to-text"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "@deepgram/sdk": "^3.11.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "twilio": "^5.5.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
