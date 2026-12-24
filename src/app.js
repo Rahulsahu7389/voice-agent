@@ -1,5 +1,6 @@
 const express = require('express');
 const voiceRoutes = require('./routes/voice.routes');
+const adminRoutes = require('./routes/admin.routes');
 const logger = require('./utils/logger');
 
 function createApp() {
@@ -13,6 +14,7 @@ function createApp() {
   app.use(express.urlencoded({ extended: false }));
 
   app.use('/', voiceRoutes);
+  app.use('/admin', adminRoutes);
 
   app.use((req, res) => {
     res.status(404).type('text/plain').send('Not Found');

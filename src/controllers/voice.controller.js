@@ -18,7 +18,8 @@ function handleIncomingVoice(req, res) {
   const connect = twiml.connect();
   connect.conversationRelay({
     url: env.publicWssUrl,
-    welcomeGreeting: 'Connected. Say something and I will repeat it back.',
+    welcomeGreeting:
+      'Hello, you have reached Campus Hostel Maintenance. I can help with electrical, furniture, or cleaning issues. How can I help you today?',
   });
 
   res.type('text/xml');

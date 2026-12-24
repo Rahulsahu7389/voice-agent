@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "seed": "node scripts/seed.js"
   },
   "keywords": [
     "twilio",
@@ -20,6 +21,8 @@
     "@deepgram/sdk": "^3.11.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "groq-sdk": "^1.6.0",
+    "mongodb": "^7.10.1",
     "twilio": "^5.5.0",
     "ws": "^8.18.1"
   },

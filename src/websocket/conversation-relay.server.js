@@ -1,12 +1,10 @@
 const { WebSocketServer, WebSocket } = require('ws');
+const defaultAgentService = require('../services/agent.service');
+const defaultCallLogService = require('../services/call-log.service');
 const logger = require('../utils/logger');
 
-function sendRelayText(ws, { callSid, sessionId, token, last = true }) {
+function sendRelayText(ws, { callSid, sessionId, token, last = false }) {
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-    logger.warn('Cannot send ConversationRelay text: WebSocket not open', {
-      callSid,
-      sessionId,
-    });
     return false;
   }
 
@@ -20,7 +18,15 @@ function sendRelayText(ws, { callSid, sessionId, token, last = true }) {
   return true;
 }
 
-function createConversationRelayServer(httpServer, sessionManager, { relayPath = '/media' } = {}) {
+function createConversationRelayServer(
+  httpServer,
+  sessionManager,
+  {
+    relayPath = '/media',
+    agentService = defaultAgentService,
+    callLogService = defaultCallLogService,
+  } = {}
+) {
   const wss = new WebSocketServer({ noServer: true });
   let isShuttingDown = false;
 
@@ -56,6 +62,15 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
 
     logger.info('ConversationRelay WebSocket connection established');
 
+    function cleanup(reason) {
+      if (!callSid) return;
+      const callLog = sessionManager.buildCallLog(callSid);
+      if (callLog) {
+        callLogService.saveCallLog(callLog);
+      }
+      sessionManager.removeSession(callSid, reason);
+    }
+
     ws.on('message', (rawMessage) => {
       let message;
       try {
@@ -81,16 +96,17 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
         case 'setup': {
           callSid = message.callSid || message.sessionId || null;
           sessionId = message.sessionId || callSid;
+          const callerFrom = message.from || (message.customParameters && message.customParameters.from) || null;
 
           logger.info('ConversationRelay setup received', {
             callSid,
             sessionId,
             direction: message.direction,
-            customParameters: message.customParameters,
+            isSipCall: Boolean(callerFrom && /^sip:/i.test(callerFrom)),
           });
 
           if (callSid) {
-            sessionManager.startSession({ callSid, sessionId, ws });
+            sessionManager.startSession({ callSid, sessionId, ws, callerFrom });
           }
           break;
         }
@@ -106,25 +122,47 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
             voicePrompt,
           });
 
-          if (!voicePrompt || message.last === false) {
+          if (!voicePrompt || message.last === false || !callSid) {
             break;
           }
 
-          const reply = `You said: ${voicePrompt}`;
-          const sent = sendRelayText(ws, {
-            callSid,
-            sessionId,
-            token: reply,
-            last: true,
-          });
-
-          if (sent) {
-            logger.info('ConversationRelay reply sent', {
-              callSid,
-              sessionId,
-              reply,
-            });
+          const turn = sessionManager.beginTurn(callSid);
+          if (!turn) {
+            break;
           }
+
+          const { session, turnId, signal } = turn;
+          const checkActive = () => sessionManager.isTurnActive(callSid, turnId);
+          const sendToken = (token, last) => {
+            if (!checkActive()) return false;
+            return sendRelayText(ws, { callSid, sessionId, token, last });
+          };
+
+          agentService
+            .handleUserTurn({
+              session,
+              sessionManager,
+              userText: voicePrompt,
+              turnId,
+              signal,
+              sendToken,
+              isTurnActive: checkActive,
+            })
+            .catch((err) => {
+              if (!checkActive()) {
+                return;
+              }
+              logger.error('Error handling ConversationRelay turn', {
+                callSid,
+                sessionId,
+                turnId,
+                error: err.message,
+              });
+              sendToken(
+                'Sorry, I ran into a temporary issue. Please repeat that in a moment.',
+                true
+              );
+            });
           break;
         }
 
@@ -135,6 +173,10 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
             utteranceUntilInterrupt: message.utteranceUntilInterrupt,
             durationUntilInterruptMs: message.durationUntilInterruptMs,
           });
+
+          if (callSid) {
+            sessionManager.handleInterrupt(callSid, message.utteranceUntilInterrupt);
+          }
           break;
         }
 
@@ -176,7 +218,7 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
         reason: reasonText,
       });
 
-      sessionManager.removeSession(callSid, `ws_close_${code}`);
+      cleanup(`ws_close_${code}`);
     });
 
     ws.on('error', (err) => {
@@ -186,7 +228,7 @@ function createConversationRelayServer(httpServer, sessionManager, { relayPath =
         error: err.message,
       });
 
-      sessionManager.removeSession(callSid, 'ws_error');
+      cleanup('ws_error');
     });
   });
 

@@ -1,6 +1,9 @@
 const http = require('http');
 const env = require('./config/env');
 const logger = require('./utils/logger');
+const { connectMongo, closeMongo } = require('./db/mongo');
+const { ensureIndexes } = require('./db/indexes');
+const { refreshStaffCache } = require('./services/staff-cache.service');
 const createApp = require('./app');
 const { createCallSessionManager } = require('./websocket/call-session.manager');
 const { createConversationRelayServer } = require('./websocket/conversation-relay.server');
@@ -12,7 +15,12 @@ function getRelayPath(publicWssUrl) {
   return pathname && pathname !== '/' ? pathname : '/media';
 }
 
-function startServer() {
+async function startServer() {
+  // Connect pooled MongoDB client, ensure indexes, and warm staff cache before accepting traffic.
+  await connectMongo();
+  await ensureIndexes();
+  await refreshStaffCache();
+
   const app = createApp();
   const httpServer = http.createServer(app);
   const relayPath = getRelayPath(env.publicWssUrl);
@@ -57,6 +65,7 @@ function startServer() {
         httpServer.closeIdleConnections();
       }
       await httpClosed;
+      await closeMongo();
 
       clearTimeout(forceExitTimer);
       logger.info('Server shutdown complete');
@@ -70,21 +79,24 @@ function startServer() {
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-  httpServer.listen(env.port, () => {
-    logger.info('HTTP server listening', {
-      port: env.port,
-      voiceWebhookPath: '/voice',
-    });
-    logger.info('ConversationRelay WebSocket server listening', {
-      port: env.port,
-      relayPath,
-      publicWssUrl: env.publicWssUrl,
-    });
-
-    if (!env.validateTwilioSignature) {
-      logger.warn('Twilio signature validation is DISABLED (VALIDATE_TWILIO_SIGNATURE=false). Enable it in deployed environments.');
-    }
+  await new Promise((resolve) => {
+    httpServer.listen(env.port, resolve);
   });
+
+  logger.info('HTTP server listening', {
+    port: env.port,
+    voiceWebhookPath: '/voice',
+    adminPath: '/admin/staff',
+  });
+  logger.info('ConversationRelay WebSocket server listening', {
+    port: env.port,
+    relayPath,
+    publicWssUrl: env.publicWssUrl,
+  });
+
+  if (!env.validateTwilioSignature) {
+    logger.warn('Twilio signature validation is DISABLED (VALIDATE_TWILIO_SIGNATURE=false). Enable it in deployed environments.');
+  }
 
   return {
     httpServer,
@@ -95,7 +107,10 @@ function startServer() {
 }
 
 if (require.main === module) {
-  startServer();
+  startServer().catch((err) => {
+    logger.error('Server startup failed', { error: err.message });
+    process.exit(1);
+  });
 }
 
 module.exports = {
