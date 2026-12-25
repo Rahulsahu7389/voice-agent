@@ -313,9 +313,31 @@ async function bookServiceJob({
     };
   }
 
-  // Check active staff in cache first.
+  // Duplicate active ticket guard across BOTH scheduled and waitlisted tickets.
+  const existingPromise = allowDuplicate
+    ? Promise.resolve(null)
+    : jobs.findOne(
+        {
+          hostelBlock: normalized.hostelBlock,
+          roomNumber: normalized.roomNumber,
+          category: cat,
+          status: { $in: ['scheduled', 'waitlisted'] },
+        },
+        { projection: JOB_LOOKUP_PROJECTION }
+      );
+
+  // Check active staff in cache first (0 DB queries).
   const activeStaff = await staffCache.getActiveStaffByCategory(cat, normalized.hostelBlock);
   if (activeStaff.length === 0) {
+    const existing = await existingPromise;
+    if (existing) {
+      return {
+        booked: false,
+        reason: 'duplicate_active_ticket',
+        existingTicket: formatPublicJob(existing),
+      };
+    }
+
     const { doc } = await insertWithTicketRetry(jobs, () => ({
       ticketId: generateTicketId(cat),
       category: cat,
@@ -360,17 +382,21 @@ async function bookServiceJob({
     };
   }
 
-  // Duplicate active ticket guard.
-  if (!allowDuplicate) {
-    const existing = await jobs.findOne(
-      {
-        hostelBlock: normalized.hostelBlock,
-        roomNumber: normalized.roomNumber,
+  // Validate requested date & slot.
+  const targetDate = scheduledDate && isValidDateStr(scheduledDate)
+    ? scheduledDate.trim()
+    : getCampusNow().dateStr;
+  const slotDef = getSlotById(slotId);
+
+  if (!slotDef || isSlotPastOrStarted(targetDate, slotId)) {
+    const [existing, avail] = await Promise.all([
+      existingPromise,
+      checkAvailability({
         category: cat,
-        status: 'scheduled',
-      },
-      { projection: JOB_LOOKUP_PROJECTION }
-    );
+        hostelBlock: normalized.hostelBlock,
+        preferredDate: targetDate,
+      }),
+    ]);
 
     if (existing) {
       return {
@@ -379,20 +405,7 @@ async function bookServiceJob({
         existingTicket: formatPublicJob(existing),
       };
     }
-  }
 
-  // Validate requested date & slot.
-  const targetDate = scheduledDate && isValidDateStr(scheduledDate)
-    ? scheduledDate.trim()
-    : getCampusNow().dateStr;
-  const slotDef = getSlotById(slotId);
-
-  if (!slotDef || isSlotPastOrStarted(targetDate, slotId)) {
-    const avail = await checkAvailability({
-      category: cat,
-      hostelBlock: normalized.hostelBlock,
-      preferredDate: targetDate,
-    });
     return {
       booked: false,
       reason: slotDef ? 'slot_in_past' : 'invalid_slot',
@@ -400,18 +413,29 @@ async function bookServiceJob({
     };
   }
 
-  // Covered-index query for staff already booked in the requested slot.
-  const bookedRows = await jobs
-    .find(
-      {
-        category: cat,
-        scheduledDate: targetDate,
-        slotId: slotDef.slotId,
-        status: 'scheduled',
-      },
-      { projection: { _id: 0, staffId: 1 } }
-    )
-    .toArray();
+  // Run duplicate guard and covered-index slot occupancy check in parallel to save 1 DB RTT.
+  const [existing, bookedRows] = await Promise.all([
+    existingPromise,
+    jobs
+      .find(
+        {
+          category: cat,
+          scheduledDate: targetDate,
+          slotId: slotDef.slotId,
+          status: 'scheduled',
+        },
+        { projection: { _id: 0, staffId: 1 } }
+      )
+      .toArray(),
+  ]);
+
+  if (existing) {
+    return {
+      booked: false,
+      reason: 'duplicate_active_ticket',
+      existingTicket: formatPublicJob(existing),
+    };
+  }
 
   const bookedStaffIds = new Set(bookedRows.map((row) => row.staffId));
   const candidates = activeStaff.filter(

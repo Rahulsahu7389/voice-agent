@@ -4,6 +4,9 @@ const logger = require('../utils/logger');
 
 const VoiceResponse = twilio.twiml.VoiceResponse;
 
+const WELCOME_GREETING =
+  'Hello, you have reached Campus Hostel Maintenance. I can help with electrical, furniture, or cleaning issues. How can I help you today?';
+
 function handleIncomingVoice(req, res) {
   const callSid = req.body && req.body.CallSid ? String(req.body.CallSid) : undefined;
   const callStatus = req.body && req.body.CallStatus ? String(req.body.CallStatus) : undefined;
@@ -18,8 +21,7 @@ function handleIncomingVoice(req, res) {
   const connect = twiml.connect();
   connect.conversationRelay({
     url: env.publicWssUrl,
-    welcomeGreeting:
-      'Hello, you have reached Campus Hostel Maintenance. I can help with electrical, furniture, or cleaning issues. How can I help you today?',
+    welcomeGreeting: WELCOME_GREETING,
   });
 
   res.type('text/xml');
@@ -27,5 +29,6 @@ function handleIncomingVoice(req, res) {
 }
 
 module.exports = {
+  WELCOME_GREETING,
   handleIncomingVoice,
 };
