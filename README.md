@@ -183,3 +183,7 @@ Created automatically and idempotently on startup by `src/db/indexes.js`:
 - Always set `VALIDATE_TWILIO_SIGNATURE=true` and `ADMIN_API_KEY` in deployed environments.
 - Never pass SIP URIs (`sip:...`) to Twilio SMS; `normalizeE164Phone()` enforces valid E.164 format.
 - Never log `MONGODB_URI`, `GROQ_API_KEY`, `TWILIO_AUTH_TOKEN`, or internal staff phone numbers.
+
+
+
+
